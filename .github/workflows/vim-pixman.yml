@@ -1,0 +1,50 @@
+name: Test Vim with Pixman
+on:
+  push:
+    branches: [vim-pixman-ci]
+permissions:
+  contents: read
+jobs:
+  vim:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_INSTALL_FROM_API: "1"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: Homebrew/actions/setup-homebrew@b5774e604ae5b43db5b6eb59a831cb604f1ce660
+      - name: Check formula revision
+        run: |
+          cd "$(brew --repo homebrew/core)"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          grep pixman Formula/v/vim.rb
+      - name: Build Vim from source
+        run: |
+          if brew list --versions vim >/dev/null; then brew uninstall --force vim; fi
+          brew install --build-from-source vim
+      - name: Test formula and image popup
+        run: |
+          exe="$(brew --prefix vim)/bin/vim"
+          "$exe" --version
+          brew test vim
+          cat > "$RUNNER_TEMP/popup.vim" <<'VIM'
+          set imageprotocol=.*:sixel
+          let id = image_add(#{data: 0zff000000ff000000ffffffff, width: 2, height: 2})
+          let winid = popup_create('', #{image: #{id: id}, line: 1, col: 1})
+          if id <= 0 || winid <= 0 | cquit | endif
+          call popup_close(winid)
+          call image_discard(id)
+          qa!
+          VIM
+          "$exe" -Nu NONE -i NONE -n -es -S "$RUNNER_TEMP/popup.vim"
+      - name: Audit
+        if: always()
+        run: brew audit --strict vim
+      - name: Style
+        if: always()
+        run: brew style vim
