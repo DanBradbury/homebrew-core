@@ -22,7 +22,9 @@ jobs:
         run: |
           cd "$(brew --repo homebrew/core)"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code dca8b3d5cc8d09f91458c747d9b0f018eefe0b99 HEAD -- . ':!Formula/v/vim.rb' ':!.github/workflows/vim-pixman.yml'
           grep pixman Formula/v/vim.rb
+          brew trust homebrew/core
       - name: Build Vim from source
         run: |
           if brew list --versions vim >/dev/null; then brew uninstall --force vim; fi
