@@ -79,6 +79,7 @@ jobs:
       - name: Run brew lgtm against the formula base
         run: |
           cd "$(brew --repo homebrew/core)"
+          git switch --detach "$GITHUB_SHA"
           git branch -f main 90d400599dad014562357e64d6543dd457c1dbb3
           brew lgtm
           git diff --exit-code -- Formula/m/macvim.rb
