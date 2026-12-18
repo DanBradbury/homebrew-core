@@ -1,0 +1,90 @@
+name: Test MacVim with Pixman
+on:
+  push:
+    branches: [macvim-pixman-ci]
+permissions:
+  contents: read
+jobs:
+  macvim:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_INSTALL_FROM_API: "1"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: Homebrew/actions/setup-homebrew@b5774e604ae5b43db5b6eb59a831cb604f1ce660
+      - name: Check formula and runner
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          cd "$(brew --repo homebrew/core)"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object Formula/m/macvim.rb)" = 6dad3eb5d6fbf000b4f12ee8846b490e9aabc0e9
+          git diff --exit-code 90d400599dad014562357e64d6543dd457c1dbb3 HEAD -- . ':!Formula/m/macvim.rb' ':!.github/workflows/macvim-pixman.yml'
+          brew trust homebrew/core
+          if brew list --versions vim >/dev/null; then brew unlink vim; fi
+          if brew list --versions macvim >/dev/null; then brew uninstall --force macvim; fi
+      - name: Build MacVim from source
+        run: brew install --build-from-source macvim
+      - name: Test formula, image popup, signature and static linkage
+        run: |
+          cat > "$RUNNER_TEMP/popup.vim" <<'VIM'
+          set imageprotocol=.*:sixel
+          let id = image_add(#{data: 0zff000000ff000000ffffffff, width: 2, height: 2})
+          let winid = popup_create('', #{image: #{id: id}, line: 1, col: 1})
+          if id <= 0 || winid <= 0 || empty(popup_getpos(winid)) | cquit | endif
+          call popup_close(winid)
+          call image_discard(id)
+          if !empty(image_info()) || !empty(popup_getpos(winid)) | cquit | endif
+          qa!
+          VIM
+          cat > "$RUNNER_TEMP/check.sh" <<'SH'
+          set -euo pipefail
+          prefix="$(brew --prefix macvim)"
+          app="$prefix/MacVim.app"
+          "$prefix/bin/mvim" --version
+          brew test macvim
+          codesign --verify --deep --strict --verbose=2 "$app"
+          otool -L "$app/Contents/MacOS/Vim" > "$RUNNER_TEMP/linked.txt"
+          cat "$RUNNER_TEMP/linked.txt"
+          if grep -i pixman "$RUNNER_TEMP/linked.txt"; then exit 1; fi
+          "$prefix/bin/mvim" -v -Nu NONE -i NONE -n -es -S "$RUNNER_TEMP/popup.vim"
+          echo "Image popup creation and teardown passed"
+          SH
+          bash "$RUNNER_TEMP/check.sh"
+      - name: Audit
+        if: always()
+        run: brew audit --strict macvim
+      - name: Style
+        if: always()
+        run: brew style macvim
+      - name: Build, bottle and reinstall MacVim
+        run: |
+          mkdir "$RUNNER_TEMP/bottles"
+          cd "$RUNNER_TEMP/bottles"
+          brew uninstall --force macvim
+          brew install --build-bottle macvim
+          brew bottle --no-rebuild macvim
+          brew uninstall --force macvim
+          brew install ./macvim*.bottle*.tar.gz
+          ruby -rjson -e 'abort unless JSON.parse(File.read(ARGV.fetch(0)))["poured_from_bottle"]' "$(brew --prefix macvim)/INSTALL_RECEIPT.json"
+      - name: Verify installed bottle, signature, popup and linkage
+        run: bash "$RUNNER_TEMP/check.sh"
+      - name: Run brew lgtm against the formula base
+        run: |
+          cd "$(brew --repo homebrew/core)"
+          git branch -f main 90d400599dad014562357e64d6543dd457c1dbb3
+          brew lgtm
+          git diff --exit-code -- Formula/m/macvim.rb
+      - name: Show relevant build logs on failure
+        if: failure()
+        run: |
+          for log in "$HOME"/Library/Logs/Homebrew/macvim/*; do
+            if test -f "$log"; then grep -iE 'pixman|error:|failed' "$log" | tail -25 || true; fi
+          done
